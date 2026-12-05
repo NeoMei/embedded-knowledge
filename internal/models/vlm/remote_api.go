@@ -1,9 +1,16 @@
 package vlm
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"fmt"
+	"image"
+	"image/color"
+	_ "image/gif"
+	"image/jpeg"
+	"image/png"
+	"math"
 	"net/http"
 	"os"
 	"strconv"
@@ -13,6 +20,10 @@ import (
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/models/chat"
 	"github.com/Tencent/WeKnora/internal/types"
+	_ "golang.org/x/image/bmp"
+	xdraw "golang.org/x/image/draw"
+	_ "golang.org/x/image/tiff"
+	_ "golang.org/x/image/webp"
 )
 
 const (
@@ -23,6 +34,11 @@ const (
 	defaultTimeout = 180 * time.Second
 	defaultMaxToks = 5000
 	defaultTemp    = float32(0.1)
+
+	// Gateway-compatible vision image bounds (PNG/JPEG/GIF, 64..2048px, <=4MP).
+	vlmMinDimension = 64
+	vlmMaxDimension = 2048
+	vlmMaxPixels    = 4_000_000
 )
 
 // vlmHTTPTimeout returns the HTTP client timeout for VLM requests, read from
@@ -99,9 +115,10 @@ func (v *RemoteAPIVLM) Predict(ctx context.Context, imgBytesList [][]byte, promp
 		if len(imgBytes) == 0 {
 			continue
 		}
-		totalImageSize += len(imgBytes)
+		normalized, mimeType := normalizeImageForVLM(imgBytes)
+		totalImageSize += len(normalized)
 		dataURI := fmt.Sprintf("data:%s;base64,%s",
-			detectImageMIME(imgBytes), base64.StdEncoding.EncodeToString(imgBytes))
+			mimeType, base64.StdEncoding.EncodeToString(normalized))
 		parts = append(parts, chat.MessageContentPart{
 			Type: "image_url", ImageURL: &chat.ImageURL{URL: dataURI, Detail: "auto"},
 		})
@@ -138,4 +155,81 @@ func detectImageMIME(data []byte) string {
 		return ct
 	}
 	return "image/png"
+}
+
+// normalizeImageForVLM ensures outbound VLM images use a widely supported
+// format (PNG/JPEG/GIF) and stay within gateway vision bounds (64..2048px,
+// <=4MP). Unrecognized or synthetic byte slices are returned untouched.
+func normalizeImageForVLM(raw []byte) ([]byte, string) {
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(raw))
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
+		return raw, detectImageMIME(raw)
+	}
+	supportedFormat := format == "png" || format == "jpeg" || format == "gif"
+	withinBounds := cfg.Width >= vlmMinDimension && cfg.Height >= vlmMinDimension &&
+		cfg.Width <= vlmMaxDimension && cfg.Height <= vlmMaxDimension &&
+		cfg.Width*cfg.Height <= vlmMaxPixels
+	if supportedFormat && withinBounds {
+		return raw, "image/" + format
+	}
+
+	src, _, err := image.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return raw, detectImageMIME(raw)
+	}
+	bounds := src.Bounds()
+	srcW, srcH := bounds.Dx(), bounds.Dy()
+	if srcW <= 0 || srcH <= 0 {
+		return raw, detectImageMIME(raw)
+	}
+
+	scale := 1.0
+	if srcW > vlmMaxDimension {
+		scale = math.Min(scale, float64(vlmMaxDimension)/float64(srcW))
+	}
+	if srcH > vlmMaxDimension {
+		scale = math.Min(scale, float64(vlmMaxDimension)/float64(srcH))
+	}
+	if float64(srcW)*scale*float64(srcH)*scale > float64(vlmMaxPixels) {
+		scale = math.Min(scale, math.Sqrt(float64(vlmMaxPixels)/(float64(srcW)*float64(srcH))))
+	}
+
+	dstW := max(1, int(math.Floor(float64(srcW)*scale)))
+	dstH := max(1, int(math.Floor(float64(srcH)*scale)))
+	canvasW := max(dstW, vlmMinDimension)
+	canvasH := max(dstH, vlmMinDimension)
+
+	// Re-check total pixel budget after padding extreme aspect ratios.
+	if canvasW*canvasH > vlmMaxPixels {
+		if canvasW > canvasH {
+			canvasW = vlmMaxPixels / canvasH
+			dstW = min(dstW, canvasW)
+		} else {
+			canvasH = vlmMaxPixels / canvasW
+			dstH = min(dstH, canvasH)
+		}
+	}
+
+	canvas := image.NewRGBA(image.Rect(0, 0, canvasW, canvasH))
+	xdraw.Draw(canvas, canvas.Bounds(), &image.Uniform{C: color.White}, image.Point{}, xdraw.Src)
+	offsetX := (canvasW - dstW) / 2
+	offsetY := (canvasH - dstH) / 2
+	dstRect := image.Rect(offsetX, offsetY, offsetX+dstW, offsetY+dstH)
+	if dstW == srcW && dstH == srcH {
+		xdraw.Draw(canvas, dstRect, src, bounds.Min, xdraw.Over)
+	} else {
+		xdraw.BiLinear.Scale(canvas, dstRect, src, bounds, xdraw.Over, nil)
+	}
+
+	var buf bytes.Buffer
+	if canvasW*canvasH > 512*512 {
+		if err := jpeg.Encode(&buf, canvas, &jpeg.Options{Quality: 88}); err == nil {
+			return buf.Bytes(), "image/jpeg"
+		}
+	}
+	buf.Reset()
+	if err := png.Encode(&buf, canvas); err == nil {
+		return buf.Bytes(), "image/png"
+	}
+	return raw, detectImageMIME(raw)
 }

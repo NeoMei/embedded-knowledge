@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/Tencent/WeKnora/internal/infrastructure/docparser"
@@ -68,13 +69,19 @@ func slotReleaseFixture(images int) (
 	}
 	kb := &types.KnowledgeBase{ID: "kb-1", TenantID: 1}
 	stored := make([]docparser.StoredImage, 0, images)
+	chunks := make([]types.ParsedChunk, 0, images)
 	for i := 0; i < images; i++ {
+		url := "local://images/page-" + string(rune('a'+i)) + ".png"
 		stored = append(stored, docparser.StoredImage{
 			OriginalRef: "images/page.png",
-			ServingURL:  "local://images/page-" + string(rune('a'+i)) + ".png",
+			ServingURL:  url,
+		})
+		chunks = append(chunks, types.ParsedChunk{
+			ChunkID: fmt.Sprintf("chunk-%d", i+1),
+			Content: fmt.Sprintf("body ![img](%s)", url),
 		})
 	}
-	return knowledge, kb, stored, []types.ParsedChunk{{ChunkID: "chunk-1", Content: "body"}}
+	return knowledge, kb, stored, chunks
 }
 
 // The happy path must leave the counter at exactly the number of enqueued
@@ -251,4 +258,21 @@ func TestEnqueueImageMultimodalTasksClearsCounterOnCancelledContext(t *testing.T
 	require.False(t, mr.Exists(multimodalPendingKey(knowledge.ID)),
 		"seeded counter must be cleared on a detached context")
 	require.Equal(t, 1, enqueuer.postProcess)
+}
+
+func TestEnqueueImageMultimodalTasksSkipsUnownedImagesAndFinalizes(t *testing.T) {
+	mr, rdb := newSlotReleaseRedis(t)
+	enqueuer := &slotReleaseEnqueuer{}
+	svc := &knowledgeService{task: enqueuer, redisClient: rdb}
+	knowledge, kb, images, _ := slotReleaseFixture(2)
+	chunks := []types.ParsedChunk{
+		{ChunkID: "c1", Content: "header ![logo](local://images/page-a.png)"},
+		{ChunkID: "c2", Content: "footer ![logo](local://images/page-a.png)"},
+	}
+
+	err := svc.enqueueImageMultimodalTasks(context.Background(), knowledge, kb, images, chunks, nil)
+	require.NoError(t, err)
+	require.Equal(t, 0, enqueuer.imageEnqueued, "unowned images must not be enqueued with empty ChunkID")
+	require.Equal(t, 1, enqueuer.postProcess, "post-process must run directly when all images lack a unique chunk owner")
+	require.False(t, mr.Exists(multimodalPendingKey(knowledge.ID)))
 }

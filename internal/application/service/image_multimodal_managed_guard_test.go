@@ -106,3 +106,23 @@ func TestImageMultimodalChecksPersistedChunkAndKnowledge(t *testing.T) {
 	require.Error(t, err)
 	require.False(t, allowed)
 }
+
+func TestNativeEmptyChunkIDTaskFinalizesPendingCounter(t *testing.T) {
+	id := "native-empty-chunk"
+	key := useLiteCounter(t, id)
+	liteMultimodalSet(key, 1)
+	enqueuer := &orphanTaskEnqueuer{}
+	svc := &ImageMultimodalService{
+		knowledgeRepo: &orphanKnowledgeRepo{knowledge: &types.Knowledge{ID: id, TenantID: 7, KnowledgeBaseID: "kb"}},
+		kbService:     &orphanKBService{kb: &types.KnowledgeBase{ID: "kb"}},
+		chunkService:  &imageGuardChunkService{},
+		taskEnqueuer:  enqueuer,
+	}
+	payload := types.ImageMultimodalPayload{TenantID: 7, KnowledgeID: id, KnowledgeBaseID: "kb", ChunkID: "", ImageURL: "resource://dup"}
+	err := svc.Handle(context.Background(), imageMultimodalTask(t, payload))
+	require.ErrorIs(t, err, asynq.SkipRetry)
+	_, exists := liteCounter(id)
+	require.False(t, exists, "native empty-ChunkID rejection must drain pending counter so document completes")
+	require.Len(t, enqueuer.enqueued, 1)
+	require.Equal(t, types.TypeKnowledgePostProcess, enqueuer.enqueued[0].Type())
+}

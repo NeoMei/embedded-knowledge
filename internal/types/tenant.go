@@ -344,6 +344,7 @@ type ParserEngineConfig struct {
 	PaddleOCRVLUseChartRecognition *bool  `json:"paddleocr_vl_use_chart_recognition,omitempty"`
 
 	// PaddleOCR-VL AI Studio cloud API.
+	PaddleOCRVLCloudBaseURL             string `json:"paddleocr_vl_cloud_base_url,omitempty"`
 	PaddleOCRVLCloudToken               string `json:"paddleocr_vl_cloud_token,omitempty"`
 	PaddleOCRVLCloudModel               string `json:"paddleocr_vl_cloud_model,omitempty"` // e.g. PaddleOCR-VL-1.6
 	PaddleOCRVLCloudUseSealRecognition  *bool  `json:"paddleocr_vl_cloud_use_seal_recognition,omitempty"`
@@ -468,6 +469,9 @@ func (c *ParserEngineConfig) ToOverridesMap() map[string]string {
 	}
 	if c.PaddleOCRVLUseChartRecognition != nil {
 		m["paddleocr_vl_use_chart_recognition"] = fmt.Sprintf("%v", *c.PaddleOCRVLUseChartRecognition)
+	}
+	if c.PaddleOCRVLCloudBaseURL != "" {
+		m["paddleocr_vl_cloud_base_url"] = c.PaddleOCRVLCloudBaseURL
 	}
 	if c.PaddleOCRVLCloudToken != "" {
 		m["paddleocr_vl_cloud_token"] = c.PaddleOCRVLCloudToken

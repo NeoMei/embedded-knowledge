@@ -4510,7 +4510,8 @@ func (s *knowledgeService) enqueueImageMultimodalTasks(
 		// ChunkID was populated by processChunks with the real DB UUID.
 		chunkID := imageChunkOwner(img.ServingURL, chunks)
 		if chunkID == "" {
-			logger.Warnf(ctx, "Image has no owning text chunk: knowledge=%s image=%s", knowledge.ID, img.ServingURL)
+			logger.Warnf(ctx, "Image has no unique owning text chunk, skipping multimodal task: knowledge=%s image=%s", knowledge.ID, img.ServingURL)
+			continue
 		}
 
 		payload := types.ImageMultimodalPayload{

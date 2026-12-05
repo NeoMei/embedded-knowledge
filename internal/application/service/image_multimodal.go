@@ -212,6 +212,17 @@ func (s *ImageMultimodalService) Handle(ctx context.Context, task *asynq.Task) (
 		return err
 	}
 	if !allowed {
+		// Defense-in-depth for legacy/in-flight native tasks enqueued without a
+		// ChunkID: drain their pending slot so the parent document cannot hang
+		// in "processing" forever. Managed documents are never finalized here.
+		if payload.ChunkID == "" && payload.KnowledgeID != "" && s.knowledgeRepo != nil {
+			k, lookupErr := s.knowledgeRepo.GetKnowledgeByIDOnly(ctx, payload.KnowledgeID)
+			if lookupErr == nil && k != nil && k.ID == payload.KnowledgeID && k.TenantID == payload.TenantID && k.KnowledgeBaseID == payload.KnowledgeBaseID && k.ManagedWorkID == "" {
+				if finalizeErr := s.checkAndFinalizeAllImages(ctx, payload); finalizeErr != nil {
+					logger.Warnf(ctx, "[ImageMultimodal] Failed to finalize unowned image slot for %s: %v", payload.KnowledgeID, finalizeErr)
+				}
+			}
+		}
 		return fmt.Errorf("image multimodal source is not authorized: %w", asynq.SkipRetry)
 	}
 	logger.Infof(ctx,
