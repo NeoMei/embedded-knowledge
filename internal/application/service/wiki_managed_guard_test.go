@@ -20,6 +20,11 @@ func (p *managedWikiChunkProbe) ListChunksByKnowledgeID(context.Context, uint64,
 	return nil, nil
 }
 
+func (p *managedWikiChunkProbe) ListChunksByKnowledgeIDAndTypes(context.Context, uint64, string, []types.ChunkType) ([]*types.Chunk, error) {
+	p.calls++
+	return nil, nil
+}
+
 func TestWikiManagedKnowledgeNeverReadsChunksOrAppliesUpdates(t *testing.T) {
 	ctx := context.Background()
 	probe := &managedWikiChunkProbe{}

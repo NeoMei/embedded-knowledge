@@ -109,6 +109,7 @@ func RunMigrationsWithOptions(dsn string, opts MigrationOptions) error {
 	}
 
 	var m *migrate.Migrate
+	var sqliteDB *sql.DB
 	if opts.SQLiteDBPath != "" {
 		sqlDB, err := sql.Open("sqlite3", opts.SQLiteDBPath)
 		if err != nil {
@@ -117,6 +118,7 @@ func RunMigrationsWithOptions(dsn string, opts MigrationOptions) error {
 			setMigrationState(0, false, wrapped.Error(), false)
 			return wrapped
 		}
+		sqliteDB = sqlDB
 		driver, err := sqlite3migrate.WithInstance(sqlDB, &sqlite3migrate.Config{})
 		if err != nil {
 			sqlDB.Close()
@@ -149,6 +151,21 @@ func RunMigrationsWithOptions(dsn string, opts MigrationOptions) error {
 	if versionErr != nil && versionErr != migrate.ErrNilVersion {
 		logger.Errorf(ctx, "Failed to get migration version: %v", versionErr)
 		return captureMigrationFailure(m, fmt.Errorf("failed to get migration version: %w", versionErr))
+	}
+
+	// Reconcile pre-v0.9.1 SuperWagie SQLite databases where version 37 was
+	// 000037_managed_knowledge_work (now renumbered to 000054) instead of
+	// upstream 000037_agent_prompts.
+	legacyManagedWorkPresent := false
+	if sqliteDB != nil && versionErr == nil && !oldDirty && oldVersion == 37 {
+		if sqliteHasColumn(sqliteDB, "knowledges", "managed_work_id") && !sqliteHasTable(sqliteDB, "agent_prompts") {
+			logger.Infof(ctx, "Detected legacy SuperWagie SQLite migration 37 (managed_knowledge_work); rewinding to 36 to apply upstream v0.9.1 migrations 37..53")
+			if err := m.Force(36); err != nil {
+				return captureMigrationFailure(m, fmt.Errorf("failed to rewind legacy migration 37: %w", err))
+			}
+			oldVersion = 36
+			legacyManagedWorkPresent = true
+		}
 	}
 
 	if versionErr == migrate.ErrNilVersion {
@@ -192,7 +209,18 @@ func RunMigrationsWithOptions(dsn string, opts MigrationOptions) error {
 
 	// Run all pending migrations
 	logger.Infof(ctx, "Running pending migrations...")
-	if err := m.Up(); err != nil && err != migrate.ErrNoChange {
+	var upErr error
+	if legacyManagedWorkPresent {
+		// Apply upstream migrations 37..53, then mark 54 (managed_knowledge_work)
+		// complete since managed_work_id already exists with user data intact.
+		upErr = m.Migrate(53)
+		if upErr == nil || upErr == migrate.ErrNoChange {
+			upErr = m.Force(54)
+		}
+	} else {
+		upErr = m.Up()
+	}
+	if err := upErr; err != nil && err != migrate.ErrNoChange {
 		logger.Errorf(ctx, "Migration failed: %v", err)
 		// Check if error is due to dirty state (in case it became dirty during migration)
 		currentVersion, currentDirty, versionCheckErr := m.Version()
@@ -323,4 +351,28 @@ func GetMigrationVersion() (uint, bool, error) {
 	}
 
 	return version, dirty, nil
+}
+
+func sqliteHasTable(db *sql.DB, table string) bool {
+	var name string
+	err := db.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&name)
+	return err == nil && name == table
+}
+
+func sqliteHasColumn(db *sql.DB, table, column string) bool {
+	rows, err := db.Query(fmt.Sprintf(`PRAGMA table_info(%s)`, table))
+	if err != nil {
+		return false
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, colType string
+		var notNull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err == nil && name == column {
+			return true
+		}
+	}
+	return false
 }
