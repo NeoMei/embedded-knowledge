@@ -180,16 +180,27 @@ return proposed
 	// materially prolonging task runtime when the remote is genuinely down.
 	wikiLLMMaxAttempts = 3
 
-	// wikiLLMMaxTokens is the completion-token budget for every LLM call
-	// routed through generateWithTemplate. Combined wiki extraction emits a
-	// single large JSON document (entities + concepts + details). When
-	// MaxTokens is left at 0, OpenAI-compatible clients omit max_tokens and
-	// providers such as DeepSeek apply a default of 8192 — long extracts are
-	// truncated mid-JSON with finish_reason=length, and parse fails with
-	// "unexpected end of JSON input" (EXTRACT_FAILED). Raising the budget to
-	// 32768 matches verified complete outputs for large Chinese policy docs;
-	// shorter replies still stop early via finish_reason=stop. See #2604.
+	// wikiLLMMaxTokens is the completion-token budget for large combined wiki
+	// extraction calls routed through generateWithTemplate. Combined wiki
+	// extraction emits a single large JSON document (entities + concepts +
+	// details). When MaxTokens is left at 0, OpenAI-compatible clients omit
+	// max_tokens and providers such as DeepSeek apply a default of 8192 — long
+	// extracts are truncated mid-JSON with finish_reason=length, and parse
+	// fails with "unexpected end of JSON input" (EXTRACT_FAILED). Raising the
+	// budget to 32768 matches verified complete outputs for large Chinese
+	// policy docs; shorter replies still stop early via finish_reason=stop.
+	// See #2604.
 	wikiLLMMaxTokens = 32768
+
+	// Lightweight wiki prompts (Pass 0 candidate slug skeleton, dedup, index
+	// intro, taxonomy) never produce 32K tokens. Requesting a 32K max_tokens
+	// cap on every call inflates credit pre-holds on metered gateways by up to
+	// 8x and causes spurious 402 insufficient_credits rejections under
+	// concurrency. Bound these prompts to realistic output ceilings while
+	// keeping the full 32K budget for legacy combined extraction.
+	wikiLLMSkeletonMaxTokens = 4096
+	wikiLLMSummaryMaxTokens  = 8192
+	wikiLLMPageMaxTokens     = 16384
 
 	// wikiPageModifyMaxContinuations bounds how many extra LLM rounds a page
 	// rewrite may take when the provider stopped at the completion budget
@@ -2731,7 +2742,7 @@ func (s *wikiIngestService) generateWithTemplateResult(
 		)
 	}
 	thinking := false
-	opts := &chat.ChatOptions{Temperature: 0.3, Thinking: &thinking, MaxTokens: wikiLLMMaxTokens}
+	opts := &chat.ChatOptions{Temperature: 0.3, Thinking: &thinking, MaxTokens: wikiMaxTokensForPrompt(promptTpl)}
 	prefixFingerprint := chat.PromptPrefixFingerprint(messages, opts)
 	warmupKey := ""
 	if promptTpl == agent.WikiPageModifyUserPrompt {
@@ -2920,6 +2931,23 @@ func wikiPromptPurpose(promptTpl string) string {
 		return "wiki_index_intro"
 	default:
 		return "wiki_generation"
+	}
+}
+
+func wikiMaxTokensForPrompt(promptTpl string) int {
+	switch promptTpl {
+	case agent.WikiCandidateSlugPrompt,
+		agent.WikiTaxonomyPlanPrompt,
+		agent.WikiDeduplicationPrompt,
+		agent.WikiIndexIntroPrompt,
+		agent.WikiIndexIntroUpdatePrompt:
+		return wikiLLMSkeletonMaxTokens
+	case agent.WikiSummaryPrompt, agent.WikiChunkCitationPrompt:
+		return wikiLLMSummaryMaxTokens
+	case agent.WikiPageModifyUserPrompt:
+		return wikiLLMPageMaxTokens
+	default:
+		return wikiLLMMaxTokens
 	}
 }
 

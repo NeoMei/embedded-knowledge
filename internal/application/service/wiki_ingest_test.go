@@ -670,3 +670,18 @@ func TestGenerateWithTemplateSetsMaxTokens(t *testing.T) {
 		t.Fatalf("Thinking should be non-nil false, got %#v", model.options.Thinking)
 	}
 }
+
+func TestWikiMaxTokensForPromptBoundsLightweightCalls(t *testing.T) {
+	if got := wikiMaxTokensForPrompt(agent.WikiCandidateSlugPrompt); got != wikiLLMSkeletonMaxTokens {
+		t.Fatalf("WikiCandidateSlugPrompt max_tokens = %d, want %d", got, wikiLLMSkeletonMaxTokens)
+	}
+	if got := wikiMaxTokensForPrompt(agent.WikiSummaryPrompt); got != wikiLLMSummaryMaxTokens {
+		t.Fatalf("WikiSummaryPrompt max_tokens = %d, want %d", got, wikiLLMSummaryMaxTokens)
+	}
+	if got := wikiMaxTokensForPrompt(agent.WikiPageModifyUserPrompt); got != wikiLLMPageMaxTokens {
+		t.Fatalf("WikiPageModifyUserPrompt max_tokens = %d, want %d", got, wikiLLMPageMaxTokens)
+	}
+	if got := wikiMaxTokensForPrompt(agent.WikiKnowledgeExtractPrompt); got != wikiLLMMaxTokens {
+		t.Fatalf("WikiKnowledgeExtractPrompt max_tokens = %d, want %d", got, wikiLLMMaxTokens)
+	}
+}

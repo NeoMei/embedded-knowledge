@@ -1112,3 +1112,79 @@ func TestCreateWikiPageWaitsForKnowledgeBaseDeletionPostgres(t *testing.T) {
 	require.NoError(t, deleting.Commit().Error)
 	require.ErrorIs(t, NewWikiPageRepository(db).Create(ctx, late), ErrKnowledgeBaseNotFound)
 }
+
+func TestWikiPageSourceRefQueriesSQLite(t *testing.T) {
+	db := setupWikiPagesTestDB(t)
+	repo := NewWikiPageRepository(db)
+	ctx := context.Background()
+
+	const kbID = "kb-source-refs"
+	exactPage := makeWikiPage(kbID, "entity/exact", types.WikiPageTypeEntity, types.WikiPageStatusPublished)
+	exactPage.SourceRefs = types.StringArray{"kid-1", "kid-other"}
+
+	prefixedPage := makeWikiPage(kbID, "entity/prefixed", types.WikiPageTypeEntity, types.WikiPageStatusPublished)
+	prefixedPage.SourceRefs = types.StringArray{"kid-1|Design Doc"}
+
+	summaryExact := makeWikiPage(kbID, "summary/doc-1", types.WikiPageTypeSummary, types.WikiPageStatusPublished)
+	summaryExact.Content = "Summary for kid-1"
+	summaryExact.SourceRefs = types.StringArray{"kid-1"}
+
+	summaryPrefixed := makeWikiPage(kbID, "summary/doc-2", types.WikiPageTypeSummary, types.WikiPageStatusPublished)
+	summaryPrefixed.Content = "Summary for kid-2"
+	summaryPrefixed.SourceRefs = types.StringArray{"kid-2|Second Doc"}
+
+	archivedSummary := makeWikiPage(kbID, "summary/archived", types.WikiPageTypeSummary, types.WikiPageStatusArchived)
+	archivedSummary.Content = "Archived summary"
+	archivedSummary.SourceRefs = types.StringArray{"kid-archived"}
+
+	// Should NOT match "kid-1" (prefix collision without separator) or case mismatch.
+	nonMatching := makeWikiPage(kbID, "entity/collision", types.WikiPageTypeEntity, types.WikiPageStatusPublished)
+	nonMatching.SourceRefs = types.StringArray{"kid-10", "kid-10|Other", "KID-1|Upper"}
+
+	// NULL / JSON null source_refs must not fail json_each.
+	nullRefs := makeWikiPage(kbID, "entity/null-refs", types.WikiPageTypeEntity, types.WikiPageStatusPublished)
+	nullRefs.SourceRefs = nil
+
+	// Different KB must be isolated.
+	otherKB := makeWikiPage("kb-other", "entity/other-kb", types.WikiPageTypeEntity, types.WikiPageStatusPublished)
+	otherKB.SourceRefs = types.StringArray{"kid-1"}
+
+	// Special LIKE characters in knowledge ID must match literally.
+	specialPage := makeWikiPage(kbID, "entity/special", types.WikiPageTypeEntity, types.WikiPageStatusPublished)
+	specialPage.SourceRefs = types.StringArray{"kid_%\\x|Literal Title"}
+
+	for _, p := range []*types.WikiPage{
+		exactPage, prefixedPage, summaryExact, summaryPrefixed,
+		archivedSummary, nonMatching, nullRefs, otherKB, specialPage,
+	} {
+		require.NoError(t, db.Create(p).Error)
+	}
+
+	pages, err := repo.ListBySourceRef(ctx, kbID, "kid-1")
+	require.NoError(t, err)
+	gotPageSlugs := make([]string, 0, len(pages))
+	for _, p := range pages {
+		gotPageSlugs = append(gotPageSlugs, p.Slug)
+	}
+	assert.ElementsMatch(t, []string{"entity/exact", "entity/prefixed", "summary/doc-1"}, gotPageSlugs)
+
+	slugs, err := repo.ListSlugsBySourceRef(ctx, kbID, "kid-1")
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"entity/exact", "entity/prefixed", "summary/doc-1"}, slugs)
+
+	specialSlugs, err := repo.ListSlugsBySourceRef(ctx, kbID, "kid_%\\x")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"entity/special"}, specialSlugs)
+
+	// Confirm wildcard characters don't match unrelated IDs.
+	noMatchSlugs, err := repo.ListSlugsBySourceRef(ctx, kbID, "kid_%")
+	require.NoError(t, err)
+	assert.Empty(t, noMatchSlugs)
+
+	summaries, err := repo.ListSummariesByKnowledgeIDs(ctx, kbID, []string{"kid-1", "kid-2", "kid-archived", "kid-missing"})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{
+		"kid-1": "Summary for kid-1",
+		"kid-2": "Summary for kid-2",
+	}, summaries)
+}
