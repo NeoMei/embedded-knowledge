@@ -21,6 +21,8 @@ import (
 var versionedSQLiteTables = []string{
 	"memory_extraction_sessions",
 	"task_pending_ops",
+	"wiki_ingest_plans",
+	"wiki_ingest_page_progress", "wiki_ingest_results",
 	"task_dead_letters",
 	"system_settings",
 	"model_catalog_configs",
@@ -53,6 +55,15 @@ var versionedSQLiteTables = []string{
 // versionedSQLiteColumns maps each existing table to the columns that the
 // versioned migrations add and the SQLite baseline was missing.
 var versionedSQLiteColumns = map[string][]string{
+	// 000054: durable Wiki plans, page receipts and the worker fencing token.
+	"wiki_ingest_results": {"checkpoint", "model_calls", "reported_calls", "tokens"},
+	"wiki_ingest_plans":   {"source_attempt", "payload", "lock_waits"},
+	"task_pending_ops":    {"claim_epoch"},
+	"wiki_ingest_page_progress": {
+		"attempts", "correction", "handed_off", "applied", "effects_done", "page_id",
+		"page_version", "changed", "old_out_links", "new_out_links",
+	},
+
 	"automations":           {"model_id"},                                                  // 000049
 	"automation_runs":       {"execution_duration_ms"},                                     // 000048
 	"model_catalog_configs": {"version", "overlay", "history", "updated_by", "updated_at"}, // 000031
@@ -89,7 +100,7 @@ var versionedSQLiteColumns = map[string][]string{
 	}, // 000028
 }
 
-const expectedSQLiteMigrationVersion = 54
+const expectedSQLiteMigrationVersion = 56
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)
@@ -523,7 +534,7 @@ func TestSQLiteMigrationsReconcileLegacyManagedWorkVersion37(t *testing.T) {
 	_, err = db.Exec(`UPDATE schema_migrations SET version = 37, dirty = 0`)
 	require.NoError(t, err)
 
-	// Upgrading against v0.9.1+ migrations must apply upstream 37..53 and mark 54
+	// Upgrading against latest migrations must apply upstream 37..55 and mark 56
 	// complete while preserving existing managed_work_id values.
 	chdirAndRestore(t, repoRoot)
 	require.NoError(t, RunMigrationsWithOptions("sqlite3://unused", MigrationOptions{SQLiteDBPath: dbPath}))
@@ -532,10 +543,46 @@ func TestSQLiteMigrationsReconcileLegacyManagedWorkVersion37(t *testing.T) {
 	require.Equal(t, expectedSQLiteMigrationVersion, version)
 	require.False(t, dirty)
 	require.True(t, sqliteTableExists(t, db, "agent_prompts"))
+	require.True(t, sqliteTableExists(t, db, "wiki_ingest_plans"))
+	require.True(t, sqliteTableExists(t, db, "wiki_ingest_results"))
 	require.True(t, sqliteColumnExists(t, db, "knowledges", "managed_work_id"))
 	var workID string
 	require.NoError(t, db.QueryRow(`SELECT managed_work_id FROM knowledges WHERE id = 'k-legacy'`).Scan(&workID))
 	require.Equal(t, "work-123", workID)
+
+	// Re-running migration on the upgraded DB must be a clean no-op.
+	require.NoError(t, RunMigrationsWithOptions("sqlite3://unused", MigrationOptions{SQLiteDBPath: dbPath}))
+}
+
+func TestSQLiteMigrationsReconcileLegacyManagedWorkVersion54(t *testing.T) {
+	repoRoot := sqliteRepoRoot(t)
+	// Build a v0.9.1 SuperWagie database: migrations 0..53 plus legacy
+	// 000054_managed_knowledge_work recorded at schema_migrations version 54.
+	chdirAndRestore(t, copySQLiteMigrationsThrough(t, repoRoot, 53))
+	dbPath := filepath.Join(t.TempDir(), "legacy-v54.db")
+	require.NoError(t, RunMigrationsWithOptions("sqlite3://unused", MigrationOptions{SQLiteDBPath: dbPath}))
+	db := openSQLiteDB(t, dbPath)
+	_, err := db.Exec(`ALTER TABLE knowledges ADD COLUMN managed_work_id VARCHAR(200) NOT NULL DEFAULT ''`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO knowledges (id, tenant_id, knowledge_base_id, type, title, source, managed_work_id) VALUES ('k-v54', 1, 'kb-1', 'file', 'doc', 'local', 'work-540')`)
+	require.NoError(t, err)
+	_, err = db.Exec(`UPDATE schema_migrations SET version = 54, dirty = 0`)
+	require.NoError(t, err)
+
+	// Upgrading against latest migrations must apply upstream 54..55 and mark 56
+	// complete while preserving existing managed_work_id values.
+	chdirAndRestore(t, repoRoot)
+	require.NoError(t, RunMigrationsWithOptions("sqlite3://unused", MigrationOptions{SQLiteDBPath: dbPath}))
+
+	version, dirty := sqliteMigrationState(t, db)
+	require.Equal(t, expectedSQLiteMigrationVersion, version)
+	require.False(t, dirty)
+	require.True(t, sqliteTableExists(t, db, "wiki_ingest_plans"))
+	require.True(t, sqliteTableExists(t, db, "wiki_ingest_results"))
+	require.True(t, sqliteColumnExists(t, db, "knowledges", "managed_work_id"))
+	var workID string
+	require.NoError(t, db.QueryRow(`SELECT managed_work_id FROM knowledges WHERE id = 'k-v54'`).Scan(&workID))
+	require.Equal(t, "work-540", workID)
 
 	// Re-running migration on the upgraded DB must be a clean no-op.
 	require.NoError(t, RunMigrationsWithOptions("sqlite3://unused", MigrationOptions{SQLiteDBPath: dbPath}))

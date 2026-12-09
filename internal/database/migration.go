@@ -153,17 +153,24 @@ func RunMigrationsWithOptions(dsn string, opts MigrationOptions) error {
 		return captureMigrationFailure(m, fmt.Errorf("failed to get migration version: %w", versionErr))
 	}
 
-	// Reconcile pre-v0.9.1 SuperWagie SQLite databases where version 37 was
-	// 000037_managed_knowledge_work (now renumbered to 000054) instead of
-	// upstream 000037_agent_prompts.
+	// Reconcile SuperWagie SQLite databases where managed_knowledge_work was
+	// previously stored at version 37 (pre-v0.9.1) or version 54 (v0.9.1) before
+	// being renumbered to 000056 behind upstream SQLite migrations 000054..000055.
 	legacyManagedWorkPresent := false
-	if sqliteDB != nil && versionErr == nil && !oldDirty && oldVersion == 37 {
-		if sqliteHasColumn(sqliteDB, "knowledges", "managed_work_id") && !sqliteHasTable(sqliteDB, "agent_prompts") {
-			logger.Infof(ctx, "Detected legacy SuperWagie SQLite migration 37 (managed_knowledge_work); rewinding to 36 to apply upstream v0.9.1 migrations 37..53")
+	if sqliteDB != nil && versionErr == nil && !oldDirty {
+		if oldVersion == 37 && sqliteHasColumn(sqliteDB, "knowledges", "managed_work_id") && !sqliteHasTable(sqliteDB, "agent_prompts") {
+			logger.Infof(ctx, "Detected legacy SuperWagie SQLite migration 37 (managed_knowledge_work); rewinding to 36 to apply upstream migrations 37..55")
 			if err := m.Force(36); err != nil {
 				return captureMigrationFailure(m, fmt.Errorf("failed to rewind legacy migration 37: %w", err))
 			}
 			oldVersion = 36
+			legacyManagedWorkPresent = true
+		} else if oldVersion == 54 && sqliteHasColumn(sqliteDB, "knowledges", "managed_work_id") && !sqliteHasTable(sqliteDB, "wiki_ingest_plans") {
+			logger.Infof(ctx, "Detected legacy SuperWagie SQLite migration 54 (managed_knowledge_work); rewinding to 53 to apply upstream migrations 54..55")
+			if err := m.Force(53); err != nil {
+				return captureMigrationFailure(m, fmt.Errorf("failed to rewind legacy migration 54: %w", err))
+			}
+			oldVersion = 53
 			legacyManagedWorkPresent = true
 		}
 	}
@@ -211,11 +218,11 @@ func RunMigrationsWithOptions(dsn string, opts MigrationOptions) error {
 	logger.Infof(ctx, "Running pending migrations...")
 	var upErr error
 	if legacyManagedWorkPresent {
-		// Apply upstream migrations 37..53, then mark 54 (managed_knowledge_work)
+		// Apply upstream migrations through 55, then mark 56 (managed_knowledge_work)
 		// complete since managed_work_id already exists with user data intact.
-		upErr = m.Migrate(53)
+		upErr = m.Migrate(55)
 		if upErr == nil || upErr == migrate.ErrNoChange {
-			upErr = m.Force(54)
+			upErr = m.Force(56)
 		}
 	} else {
 		upErr = m.Up()

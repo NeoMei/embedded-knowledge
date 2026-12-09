@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	secutils "github.com/Tencent/WeKnora/internal/utils"
 )
@@ -157,6 +158,11 @@ func (s *localFileService) DeleteFile(ctx context.Context, filePath string) erro
 	if _, ok := secutils.ReferencePath(filePath); ok {
 		logger.Infof(ctx, "Skipping delete of reference path: %s", filePath)
 		return nil
+	}
+
+	inner := trimStorageScope(strings.TrimSpace(filePath))
+	if scheme := types.ParseProviderScheme(inner); scheme != "" && scheme != "local" {
+		return fmt.Errorf("local file service cannot delete %s path", scheme)
 	}
 
 	candidate := s.normalizePathForBase(filePath)
