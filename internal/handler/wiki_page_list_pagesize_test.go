@@ -117,3 +117,45 @@ func TestWikiListPagesClampsPageSize(t *testing.T) {
 		})
 	}
 }
+
+// TestWikiListPagesParsesFolderRecursive checks that folder_recursive reaches
+// the service and that folder_id keeps its presence semantics.
+func TestWikiListPagesParsesFolderRecursive(t *testing.T) {
+	cases := []struct {
+		name          string
+		query         string
+		wantFolder    *string
+		wantRecursive bool
+	}{
+		{name: "absent", query: "", wantFolder: nil, wantRecursive: false},
+		{name: "exact folder", query: "?folder_id=f1", wantFolder: strPtr("f1"), wantRecursive: false},
+		{name: "recursive folder", query: "?folder_id=f1&folder_recursive=true", wantFolder: strPtr("f1"), wantRecursive: true},
+		{name: "recursive numeric", query: "?folder_id=f1&folder_recursive=1", wantFolder: strPtr("f1"), wantRecursive: true},
+		{name: "garbage is false", query: "?folder_id=f1&folder_recursive=yes-please", wantFolder: strPtr("f1"), wantRecursive: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var got *types.WikiPageListRequest
+			wikiSvc := &stubWikiPageService{
+				listPages: func(_ context.Context, req *types.WikiPageListRequest) (*types.WikiPageListResponse, error) {
+					got = req
+					return &types.WikiPageListResponse{}, nil
+				},
+			}
+			w := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/knowledgebase/kb1/wiki/pages"+tc.query, nil)
+			newWikiListTestRouter(wikiSvc).ServeHTTP(w, req)
+			if w.Code != http.StatusOK || got == nil {
+				t.Fatalf("expected 200 with a service call, got %d", w.Code)
+			}
+			if (got.FolderID == nil) != (tc.wantFolder == nil) || (got.FolderID != nil && *got.FolderID != *tc.wantFolder) {
+				t.Fatalf("folder_id = %v, want %v", got.FolderID, tc.wantFolder)
+			}
+			if got.FolderRecursive != tc.wantRecursive {
+				t.Fatalf("folder_recursive = %v, want %v", got.FolderRecursive, tc.wantRecursive)
+			}
+		})
+	}
+}
+
+func strPtr(s string) *string { return &s }

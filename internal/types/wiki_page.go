@@ -666,6 +666,13 @@ type WikiPageListRequest struct {
 	Status          string      `json:"status,omitempty"`         // filter by status
 	Query           string      `json:"query,omitempty"`          // full-text search
 	FolderID        *string     `json:"folder_id,omitempty"`      // exact folder placement ("" = root)
+	// FolderRecursive widens FolderID to the folder's whole subtree and drops
+	// archived pages, matching the recursive page_count ListFolders reports.
+	// A recursive root filter is the same as no folder filter.
+	FolderRecursive bool `json:"folder_recursive,omitempty"`
+	// FolderIDs is the resolved subtree for FolderRecursive. The service fills
+	// it in; it is never read from the request.
+	FolderIDs []string `json:"-"`
 	CategoryPath    StringArray `json:"category_path,omitempty"`  // exact directory path
 	CategoryDepth   *int        `json:"category_depth,omitempty"` // exact directory depth, including 0 for root
 	Page            int         `json:"page,omitempty"`           // pagination page (1-based)

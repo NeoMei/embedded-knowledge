@@ -128,6 +128,9 @@ func (h *WikiPageHandler) ListPages(c *gin.Context) {
 		raw = strings.TrimSpace(raw)
 		folderID = &raw
 	}
+	// folder_recursive=true widens folder_id to its whole subtree so a listing
+	// matches the recursive page_count from ListFolders.
+	folderRecursive, _ := strconv.ParseBool(strings.TrimSpace(c.Query("folder_recursive")))
 	var categoryDepth *int
 	if raw := c.Query("category_depth"); raw != "" {
 		if depth, parseErr := strconv.Atoi(raw); parseErr == nil && depth >= 0 {
@@ -142,6 +145,7 @@ func (h *WikiPageHandler) ListPages(c *gin.Context) {
 		Status:          c.Query("status"),
 		Query:           c.Query("query"),
 		FolderID:        folderID,
+		FolderRecursive: folderRecursive,
 		CategoryPath:    types.StringArray(categoryPath),
 		CategoryDepth:   categoryDepth,
 		Page:            page,

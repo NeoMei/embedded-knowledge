@@ -573,7 +573,16 @@ func (r *wikiPageRepository) List(ctx context.Context, req *types.WikiPageListRe
 	// folder path and folder names are authoritative). Postgres needs an explicit
 	// jsonb cast for array equality; SQLite stores JSON as TEXT and compares
 	// directly.
-	if req.FolderID != nil {
+	if req.FolderRecursive {
+		// Recursive mode mirrors the folder page_count: archived pages are
+		// not counted there, so they are not listed here either.
+		query = query.Where("status <> ?", types.WikiPageStatusArchived)
+		if len(req.FolderIDs) > 0 {
+			query = query.Where("folder_id IN ?", req.FolderIDs)
+		} else if req.FolderID != nil && *req.FolderID != types.WikiFolderRootID {
+			query = query.Where("folder_id = ?", *req.FolderID)
+		}
+	} else if req.FolderID != nil {
 		query = query.Where("folder_id = ?", *req.FolderID)
 	}
 	if req.CategoryDepth != nil {

@@ -527,6 +527,10 @@ func (s *wikiPageService) GetPageByID(ctx context.Context, id string) (*types.Wi
 
 // ListPages lists wiki pages with optional filtering and pagination
 func (s *wikiPageService) ListPages(ctx context.Context, req *types.WikiPageListRequest) (*types.WikiPageListResponse, error) {
+	req, err := s.resolveRecursiveFolderFilter(ctx, req)
+	if err != nil {
+		return nil, err
+	}
 	pages, total, err := s.repo.List(ctx, req)
 	if err != nil {
 		return nil, err
@@ -1879,6 +1883,50 @@ func (s *wikiPageService) ListChildFolders(
 		})
 	}
 	return out, nil
+}
+
+// resolveRecursiveFolderFilter expands a recursive folder filter into the
+// folder and all of its descendants, using the same materialized-path rule as
+// recursiveFolderCounts so a listing agrees with the folder's page_count. The
+// caller's request is copied, never mutated. A recursive root filter needs no
+// expansion (it is the whole KB), and an unknown folder id keeps the exact
+// match, which simply finds nothing.
+func (s *wikiPageService) resolveRecursiveFolderFilter(
+	ctx context.Context, req *types.WikiPageListRequest,
+) (*types.WikiPageListRequest, error) {
+	if req == nil || !req.FolderRecursive || req.FolderID == nil || *req.FolderID == types.WikiFolderRootID {
+		return req, nil
+	}
+	all, err := s.repo.ListAllFolders(ctx, req.KnowledgeBaseID)
+	if err != nil {
+		return nil, err
+	}
+	resolved := *req
+	resolved.FolderIDs = descendantFolderIDs(all, *req.FolderID)
+	return &resolved, nil
+}
+
+// descendantFolderIDs returns rootID followed by every folder whose path lies
+// under rootID's path.
+func descendantFolderIDs(all []*types.WikiFolder, rootID string) []string {
+	ids := []string{rootID}
+	var root *types.WikiFolder
+	for _, f := range all {
+		if f.ID == rootID {
+			root = f
+			break
+		}
+	}
+	if root == nil || root.Path == "" {
+		return ids
+	}
+	prefix := root.Path + "/"
+	for _, f := range all {
+		if f.ID != rootID && strings.HasPrefix(f.Path, prefix) {
+			ids = append(ids, f.ID)
+		}
+	}
+	return ids
 }
 
 // recursiveFolderCounts maps each folder id to the sum of `direct` page counts
