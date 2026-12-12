@@ -351,7 +351,7 @@ type ParserEngineConfig struct {
 	// PaddleOCR-VL AI Studio cloud API.
 	PaddleOCRVLCloudBaseURL             string `json:"paddleocr_vl_cloud_base_url,omitempty"`
 	PaddleOCRVLCloudToken               string `json:"paddleocr_vl_cloud_token,omitempty"`
-	PaddleOCRVLCloudModel               string `json:"paddleocr_vl_cloud_model,omitempty"` // e.g. PaddleOCR-VL-1.6
+	PaddleOCRVLCloudModel               string `json:"paddleocr_vl_cloud_model,omitempty"` // e.g. PaddleOCR-VL-1.8
 	PaddleOCRVLCloudUseSealRecognition  *bool  `json:"paddleocr_vl_cloud_use_seal_recognition,omitempty"`
 	PaddleOCRVLCloudUseChartRecognition *bool  `json:"paddleocr_vl_cloud_use_chart_recognition,omitempty"`
 }

@@ -28,7 +28,7 @@ func TestParserEngineConfigResolveChatParserEngine(t *testing.T) {
 }
 
 func TestParserEngineConfigPaddleOCRVLCloudBaseURL(t *testing.T) {
-	raw := `{"paddleocr_vl_cloud_base_url":"http://127.0.0.1:43210/api/v2/ocr/jobs","paddleocr_vl_cloud_token":"tok","paddleocr_vl_cloud_model":"PaddleOCR-VL-1.6"}`
+	raw := `{"paddleocr_vl_cloud_base_url":"http://127.0.0.1:43210/api/v2/ocr/jobs","paddleocr_vl_cloud_token":"tok","paddleocr_vl_cloud_model":"PaddleOCR-VL-1.8"}`
 	var cfg ParserEngineConfig
 	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
 		t.Fatalf("unmarshal failed: %v", err)
@@ -40,7 +40,7 @@ func TestParserEngineConfigPaddleOCRVLCloudBaseURL(t *testing.T) {
 	if overrides["paddleocr_vl_cloud_base_url"] != "http://127.0.0.1:43210/api/v2/ocr/jobs" {
 		t.Fatalf("missing paddleocr_vl_cloud_base_url override: %v", overrides)
 	}
-	if overrides["paddleocr_vl_cloud_token"] != "tok" || overrides["paddleocr_vl_cloud_model"] != "PaddleOCR-VL-1.6" {
+	if overrides["paddleocr_vl_cloud_token"] != "tok" || overrides["paddleocr_vl_cloud_model"] != "PaddleOCR-VL-1.8" {
 		t.Fatalf("unexpected overrides: %v", overrides)
 	}
 }

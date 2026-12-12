@@ -15,6 +15,9 @@ import (
 )
 
 func TestPaddleOCRVLTimeoutConfig(t *testing.T) {
+	if got := NewPaddleOCRVLCloudReader(nil).model; got != "PaddleOCR-VL-1.8" {
+		t.Fatalf("default cloud model = %q, want PaddleOCR-VL-1.8", got)
+	}
 	for _, tt := range []struct {
 		name, value string
 		want        time.Duration

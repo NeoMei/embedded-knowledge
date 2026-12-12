@@ -19,7 +19,7 @@ import (
 
 const (
 	paddleOCRVLCloudDefaultBaseURL = "https://paddleocr.aistudio-app.com/api/v2/ocr/jobs"
-	paddleOCRVLCloudDefaultModel   = "PaddleOCR-VL-1.6"
+	paddleOCRVLCloudDefaultModel   = "PaddleOCR-VL-1.8"
 	paddleOCRVLCloudPollInterval   = 5 * time.Second
 	// paddleOCRVLCloudTimeout bounds the multipart submit upload and how long
 	// one job is polled; WEKNORA_PADDLEOCR_VL_CLOUD_TIMEOUT overrides both,

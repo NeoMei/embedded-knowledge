@@ -34886,7 +34886,7 @@
                     "type": "boolean"
                 },
                 "paddleocr_vl_cloud_model": {
-                    "description": "e.g. PaddleOCR-VL-1.6",
+                    "description": "e.g. PaddleOCR-VL-1.8",
                     "type": "string"
                 },
                 "paddleocr_vl_cloud_token": {
